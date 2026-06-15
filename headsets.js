@@ -205,6 +205,36 @@ const HEADSETS = {
     slicerNote: "Recommended material: TPU 95A, 20% infill.",
   },
 
+  "hdzero": {
+    name: "HDZero Goggles",
+    category: "fpv",
+    img: "🎮",
+    // Measured from HDZeroGoggle-20220909.stp faceplate model
+    foamWidth: 141,
+    foamHeight: 68,
+    foamCornerRadius: 10,
+    minThickness: 8,
+    maxThickness: 16,
+    // Lens housing outer radius = 18 mm (from radial profile of 3MF faceplate)
+    // Clear aperture starts at r=9 mm; material fully solid at r≈18.5 mm
+    lensRadius: 18,
+    lensIPD: 61,       // 60.7 mm measured centre-to-centre
+    lensOffsetY: 5,    // lenses sit 5 mm above foam centre
+    // HDZero has bottom corner notches rather than a centre nose cutout;
+    // use a shallow minimal cutout to provide nose clearance
+    noseCutWidth: 30,
+    noseCutHeight: 14,
+    noseCutOffsetY: -24,
+    tips: [
+      "Dimensions measured directly from the official HDZero faceplate CAD model.",
+      "Lens housing outer ⌀ is 36 mm — foam holes are sized to clear the full housing.",
+      "HDZero lenses sit 5 mm above the foam centre-line — don't flip the foam.",
+      "Bottom corners have mounting notches; keep 6 mm of material at each corner.",
+      "Print in TPU 95A at 0.2 mm layer height, face-contact side up.",
+    ],
+    slicerNote: "Recommended material: TPU 95A, 20% infill. No supports needed.",
+  },
+
   "fatsharkhdo2": {
     name: "Fatshark HDO2",
     category: "fpv",

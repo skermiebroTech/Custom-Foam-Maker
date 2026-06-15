@@ -30,6 +30,7 @@ The resulting measurements drive a Three.js foam mesh whose back face is contour
 
 **FPV goggles**
 - DJI Goggles 2, Integra, FPV V2
+- HDZero Goggles (dimensions from official CAD faceplate)
 - Fatshark HDO2, Recon 3
 - Walksnail Avatar Goggles
 - Skyzone Cobra X
