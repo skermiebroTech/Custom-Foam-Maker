@@ -14,37 +14,19 @@
     <div class="logo-mark">◈</div>
     <h1>Custom Foam<br><span class="accent">Maker</span></h1>
     <p class="tagline">
-      Scan your face with your front camera. Get a 3D-printable foam model,
-      custom-fit to your head, for your VR headset or FPV goggles.
+      Scan your face in 5 steps. Get a 3D-printable foam gasket
+      perfectly shaped to your face — right from your browser.
     </p>
     <div class="feature-list">
-      <div class="feature-item">
-        <span class="fi-icon">📷</span>
-        <span>Front camera face scan</span>
-      </div>
-      <div class="feature-item">
-        <span class="fi-icon">📐</span>
-        <span>468-point 3D face mesh</span>
-      </div>
-      <div class="feature-item">
-        <span class="fi-icon">🖨️</span>
-        <span>Download STL for 3D printing</span>
-      </div>
-      <div class="feature-item">
-        <span class="fi-icon">🔒</span>
-        <span>All processing on-device</span>
-      </div>
+      <div class="feature-item"><span class="fi-icon">↺</span><span>3-angle face scan</span></div>
+      <div class="feature-item"><span class="fi-icon">📐</span><span>True IPD measurement</span></div>
+      <div class="feature-item"><span class="fi-icon">🖨️</span><span>Download STL</span></div>
+      <div class="feature-item"><span class="fi-icon">🔒</span><span>100% on-device</span></div>
     </div>
     <div class="device-badges">
-      <span>Meta Quest 2 / 3 / Pro</span>
-      <span>Valve Index</span>
-      <span>PSVR2</span>
-      <span>Pico 4</span>
-      <span>DJI Goggles 2</span>
-      <span>DJI Integra</span>
-      <span>DJI FPV V2</span>
-      <span>Fatshark HDO2</span>
-      <span>Walksnail Avatar</span>
+      <span>Meta Quest 2 / 3 / Pro</span><span>Valve Index</span><span>PSVR2</span>
+      <span>Pico 4</span><span>DJI Goggles 2</span><span>DJI Integra</span>
+      <span>DJI FPV V2</span><span>Fatshark HDO2</span><span>Walksnail Avatar</span>
       <span>Skyzone Cobra X</span>
     </div>
     <button class="btn-primary" onclick="goTo('screen-select')">Get Started</button>
@@ -71,46 +53,38 @@
   </div>
 </section>
 
-<!-- ── CALIBRATION ────────────────────────────────────────────────────────── -->
-<section id="screen-calibrate" class="screen">
-  <header class="top-bar">
-    <button class="back-btn" onclick="goTo('screen-select')">←</button>
-    <span>Calibrate Scale</span>
-  </header>
-  <div class="scroll-content center">
-    <p class="step-hint">
-      For best accuracy, hold a standard credit card flat against your forehead
-      before scanning. We use it to set real-world scale.
-    </p>
-    <div class="card-diagram">
-      <div class="card-rect">
-        <span class="card-label">Credit / ID Card</span>
-        <div class="dim h">85.60 mm</div>
-        <div class="dim v">53.98 mm</div>
-      </div>
-    </div>
-    <button class="btn-primary" onclick="startCalibration()">Open Camera &amp; Calibrate</button>
-    <button class="btn-ghost" onclick="skipCalibration()">Skip — use estimated scale</button>
-    <p class="fine-print">Skipping uses your IPD to estimate scale (±5 % accuracy).</p>
-  </div>
-</section>
-
-<!-- ── CAMERA ────────────────────────────────────────────────────────────── -->
-<section id="screen-camera" class="screen">
+<!-- ── SCAN (multi-step) ─────────────────────────────────────────────────── -->
+<section id="screen-scan" class="screen">
   <div class="camera-wrap">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="overlay"></canvas>
-    <div id="camera-ui">
-      <div id="face-guide">
-        <div class="guide-oval"></div>
-        <p id="camera-hint">Starting camera…</p>
-      </div>
-      <div id="camera-controls">
-        <button class="btn-capture" id="btn-capture" onclick="captureFrame()" disabled>
-          <span id="capture-label">Scan Face</span>
-        </button>
-        <button class="btn-ghost small" onclick="cancelCamera()">Cancel</button>
-      </div>
+
+    <!-- step progress -->
+    <div id="step-bar">
+      <div id="step-dots"></div>
+      <span id="step-counter">Step 1 / 5</span>
+    </div>
+
+    <!-- guide overlay -->
+    <div id="face-guide">
+      <div class="guide-oval" id="guide-oval"></div>
+      <div id="ipd-dot" class="hidden">●</div>
+    </div>
+
+    <!-- instruction panel -->
+    <div id="scan-instruction">
+      <div id="step-icon-wrap"><span id="step-icon">↺</span></div>
+      <p id="step-title">Turn head LEFT</p>
+      <p id="step-subhint">Slowly turn until you can see your right ear</p>
+      <div id="validation-badge" class="hidden">✓ Good position</div>
+    </div>
+
+    <!-- controls -->
+    <div id="scan-controls">
+      <button class="btn-capture" id="btn-capture" onclick="captureStep()" disabled>
+        <span id="capture-label">Waiting…</span>
+      </button>
+      <button class="btn-ghost small" onclick="cancelScan()">Cancel</button>
     </div>
   </div>
 </section>
@@ -132,20 +106,15 @@
       <h3>3D Foam Preview</h3>
       <p class="template-note" id="template-note"></p>
       <div class="svg-preview" id="svg-preview"></div>
-      <p class="rotate-hint">Rotates automatically · pinch to zoom</p>
+      <p class="rotate-hint">Auto-rotating · swipe to inspect</p>
     </div>
 
     <div class="result-card">
       <h3>Download</h3>
       <div class="action-row">
-        <button class="btn-primary" onclick="downloadSTL()">
-          ⬇ Download STL
-        </button>
-        <button class="btn-ghost" onclick="downloadPDF()">
-          📄 Print-Ready Guide
-        </button>
+        <button class="btn-primary" onclick="downloadSTL()">⬇ Download STL</button>
+        <button class="btn-ghost"   onclick="downloadGuide()">📄 Print Guide</button>
       </div>
-      <p class="fine-print" id="slicer-note"></p>
     </div>
 
     <div class="result-card">
@@ -153,9 +122,8 @@
       <ul id="cutting-tips"></ul>
     </div>
 
-    <button class="btn-ghost full" onclick="goTo('screen-select')">
-      Start Over
-    </button>
+    <button class="btn-ghost full" onclick="restartScan()">Rescan</button>
+    <button class="btn-ghost full" onclick="goTo('screen-select')">Change Headset</button>
   </div>
 </section>
 
@@ -165,15 +133,10 @@
   <p id="loading-msg">Processing…</p>
 </div>
 
-<!-- Scripts -->
 <script src="headsets.js"></script>
-<!-- Three.js r155 -->
 <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
-<!-- Three.js STLExporter -->
 <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/examples/js/exporters/STLExporter.js"></script>
-<!-- MediaPipe Face Mesh -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js" crossorigin="anonymous"></script>
-<!-- Our modules -->
 <script src="foam3d.js"></script>
 <script src="app.js"></script>
 </body>

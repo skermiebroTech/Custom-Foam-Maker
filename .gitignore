@@ -1,0 +1,8 @@
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
+iOS/CustomFoamMaker.xcodeproj/xcuserdata/
+iOS/*.xcworkspace/xcuserdata/
+iOS/build/
+/.claude
