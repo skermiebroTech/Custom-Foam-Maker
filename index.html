@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Custom Foam Maker — VR &amp; FPV</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ── LANDING ──────────────────────────────────────────────────────────────── -->
+<section id="screen-landing" class="screen active">
+  <div class="hero">
+    <div class="logo-mark">◈</div>
+    <h1>Custom Foam<br><span class="accent">Maker</span></h1>
+    <p class="tagline">
+      Scan your face with your front camera. Get a 3D-printable foam model,
+      custom-fit to your head, for your VR headset or FPV goggles.
+    </p>
+    <div class="feature-list">
+      <div class="feature-item">
+        <span class="fi-icon">📷</span>
+        <span>Front camera face scan</span>
+      </div>
+      <div class="feature-item">
+        <span class="fi-icon">📐</span>
+        <span>468-point 3D face mesh</span>
+      </div>
+      <div class="feature-item">
+        <span class="fi-icon">🖨️</span>
+        <span>Download STL for 3D printing</span>
+      </div>
+      <div class="feature-item">
+        <span class="fi-icon">🔒</span>
+        <span>All processing on-device</span>
+      </div>
+    </div>
+    <div class="device-badges">
+      <span>Meta Quest 2 / 3 / Pro</span>
+      <span>Valve Index</span>
+      <span>PSVR2</span>
+      <span>Pico 4</span>
+      <span>DJI Goggles 2</span>
+      <span>DJI Integra</span>
+      <span>DJI FPV V2</span>
+      <span>Fatshark HDO2</span>
+      <span>Walksnail Avatar</span>
+      <span>Skyzone Cobra X</span>
+    </div>
+    <button class="btn-primary" onclick="goTo('screen-select')">Get Started</button>
+    <p class="fine-print">No photos or data ever leave your device.</p>
+  </div>
+</section>
+
+<!-- ── HEADSET SELECT ─────────────────────────────────────────────────────── -->
+<section id="screen-select" class="screen">
+  <header class="top-bar">
+    <button class="back-btn" onclick="goTo('screen-landing')">←</button>
+    <span>Choose Headset</span>
+  </header>
+  <div class="scroll-content">
+    <p class="step-hint">Pick the device you want foam for.</p>
+    <div class="headset-group">
+      <h3>VR Headsets</h3>
+      <div class="headset-grid" id="vr-grid"></div>
+    </div>
+    <div class="headset-group">
+      <h3>FPV Goggles</h3>
+      <div class="headset-grid" id="fpv-grid"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── CALIBRATION ────────────────────────────────────────────────────────── -->
+<section id="screen-calibrate" class="screen">
+  <header class="top-bar">
+    <button class="back-btn" onclick="goTo('screen-select')">←</button>
+    <span>Calibrate Scale</span>
+  </header>
+  <div class="scroll-content center">
+    <p class="step-hint">
+      For best accuracy, hold a standard credit card flat against your forehead
+      before scanning. We use it to set real-world scale.
+    </p>
+    <div class="card-diagram">
+      <div class="card-rect">
+        <span class="card-label">Credit / ID Card</span>
+        <div class="dim h">85.60 mm</div>
+        <div class="dim v">53.98 mm</div>
+      </div>
+    </div>
+    <button class="btn-primary" onclick="startCalibration()">Open Camera &amp; Calibrate</button>
+    <button class="btn-ghost" onclick="skipCalibration()">Skip — use estimated scale</button>
+    <p class="fine-print">Skipping uses your IPD to estimate scale (±5 % accuracy).</p>
+  </div>
+</section>
+
+<!-- ── CAMERA ────────────────────────────────────────────────────────────── -->
+<section id="screen-camera" class="screen">
+  <div class="camera-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div id="camera-ui">
+      <div id="face-guide">
+        <div class="guide-oval"></div>
+        <p id="camera-hint">Starting camera…</p>
+      </div>
+      <div id="camera-controls">
+        <button class="btn-capture" id="btn-capture" onclick="captureFrame()" disabled>
+          <span id="capture-label">Scan Face</span>
+        </button>
+        <button class="btn-ghost small" onclick="cancelCamera()">Cancel</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── RESULTS ───────────────────────────────────────────────────────────── -->
+<section id="screen-results" class="screen">
+  <header class="top-bar">
+    <button class="back-btn" onclick="goTo('screen-select')">←</button>
+    <span id="result-title">Your Foam Model</span>
+  </header>
+  <div class="scroll-content">
+
+    <div class="result-card">
+      <h3>Face Measurements</h3>
+      <div class="meas-grid" id="meas-grid"></div>
+    </div>
+
+    <div class="result-card">
+      <h3>3D Foam Preview</h3>
+      <p class="template-note" id="template-note"></p>
+      <div class="svg-preview" id="svg-preview"></div>
+      <p class="rotate-hint">Rotates automatically · pinch to zoom</p>
+    </div>
+
+    <div class="result-card">
+      <h3>Download</h3>
+      <div class="action-row">
+        <button class="btn-primary" onclick="downloadSTL()">
+          ⬇ Download STL
+        </button>
+        <button class="btn-ghost" onclick="downloadPDF()">
+          📄 Print-Ready Guide
+        </button>
+      </div>
+      <p class="fine-print" id="slicer-note"></p>
+    </div>
+
+    <div class="result-card">
+      <h3>Printing Tips</h3>
+      <ul id="cutting-tips"></ul>
+    </div>
+
+    <button class="btn-ghost full" onclick="goTo('screen-select')">
+      Start Over
+    </button>
+  </div>
+</section>
+
+<!-- ── LOADING OVERLAY ────────────────────────────────────────────────────── -->
+<div id="loading-overlay" class="hidden">
+  <div class="spinner"></div>
+  <p id="loading-msg">Processing…</p>
+</div>
+
+<!-- Scripts -->
+<script src="headsets.js"></script>
+<!-- Three.js r155 -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+<!-- Three.js STLExporter -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.155.0/examples/js/exporters/STLExporter.js"></script>
+<!-- MediaPipe Face Mesh -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js" crossorigin="anonymous"></script>
+<!-- Our modules -->
+<script src="foam3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
