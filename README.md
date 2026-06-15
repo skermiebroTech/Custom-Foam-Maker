@@ -42,6 +42,7 @@ style.css    — dark mobile-first UI, iPhone safe areas
 headsets.js  — foam dimensions, lens IPD, nose cutout specs for each device
 app.js       — camera, MediaPipe orchestration, multi-view measurement extraction
 foam3d.js    — Three.js foam mesh builder + binary STL exporter
+_config.yml  — GitHub Pages config
 ```
 
 ## Deploy to GitHub Pages
