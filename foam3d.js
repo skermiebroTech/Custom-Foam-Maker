@@ -1,12 +1,17 @@
-// foam3d.js — 3D-printable foam mesh from multi-view face scan data
+'use strict';
+// foam3d.js — Organic foam mesh from calibrated face scan data
+//
+// Coordinate system (foam space):
+//   z = 0           : front face (headset contact side, flat)
+//   z = thickness   : back face (face contact side, organic)
+//   x = right, y = up (same as headset.lensOffsetY convention)
+//
+// Face depth map: z > 0 = protrudes toward headset (nose), z < 0 = recessed (eye sockets).
+// Foam thickness at (x,y) = baseThickness − faceZ(x,y)
+//   → thin at nose (faceZ large), thick at eye sockets (faceZ negative).
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-/**
- * Build a Three.js BufferGeometry for the foam.
- * measurements.depthMap is an array of {x, y, z} face landmark points in mm
- * (face-centred, z positive = toward camera = sticking out).
- */
 function buildFoamGeometry(measurements, headset) {
   const {
     foamWidth, foamHeight, foamCornerRadius,
@@ -15,27 +20,105 @@ function buildFoamGeometry(measurements, headset) {
     minThickness, maxThickness,
   } = headset;
 
-  const depthScale = clamp(measurements.faceDepthRatio, 0, 1);
-  const baseThickness = lerp(minThickness, maxThickness, depthScale);
+  const depthMap        = measurements.depthMap || [];
+  const noseBridgeDepth = measurements.noseBridgeDepth || 12;
 
-  // Build outer shape with holes
-  const shape = roundedRect(foamWidth, foamHeight, foamCornerRadius);
-  shape.holes.push(circleHole(-lensIPD / 2, lensOffsetY, lensRadius + 1.5));
-  shape.holes.push(circleHole( lensIPD / 2, lensOffsetY, lensRadius + 1.5));
-  shape.holes.push(archHole(0, noseCutOffsetY, noseCutWidth, noseCutHeight));
+  // Base thickness = min + nose depth: cheeks get baseThickness, nose gets minThickness.
+  // Cap at maxThickness so the foam still fits the goggle bay.
+  const baseThickness = Math.min(maxThickness, minThickness + noseBridgeDepth * 0.9);
 
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: baseThickness,
-    bevelEnabled: false,
-    steps: 6,
-  });
+  // ── Boundary tests ──────────────────────────────────────────────────────────
+  const lensR = lensRadius + 1.5;   // 1.5 mm clearance around lens housing
 
-  // Deform the back face to match the real face surface
-  deformBackFace(geometry, measurements, headset, baseThickness);
+  function inFoam(x, y) {
+    return inRoundedRect(x, y, foamWidth, foamHeight, foamCornerRadius)
+        && !inCircle(x, y, -lensIPD / 2, lensOffsetY, lensR)
+        && !inCircle(x, y,  lensIPD / 2, lensOffsetY, lensR)
+        && !inNoseCutout(x, y, noseCutWidth, noseCutHeight, noseCutOffsetY);
+  }
 
-  geometry.computeVertexNormals();
-  geometry.center();
-  return geometry;
+  // ── Face depth at (x, y) via IDW from calibrated depth map ─────────────────
+  function faceDepth(x, y) {
+    if (depthMap.length === 0) return 0;
+    return idwDepth(x, y, depthMap, 8);
+  }
+
+  // Foam thickness at (x, y): clamp to headset range.
+  // Add 6 mm headroom above maxThickness for deep eye socket recessions.
+  function foamThick(x, y) {
+    return clamp(baseThickness - faceDepth(x, y), minThickness, maxThickness + 6);
+  }
+
+  // ── Grid (≈ 1 mm per cell) ──────────────────────────────────────────────────
+  const GW = Math.round(foamWidth);
+  const GH = Math.round(foamHeight);
+  const W1 = GW + 1, H1 = GH + 1;
+
+  // Precompute grid positions
+  const xs = new Float32Array(W1);
+  const ys = new Float32Array(H1);
+  for (let i = 0; i < W1; i++) xs[i] = (i / GW - 0.5) * foamWidth;
+  for (let j = 0; j < H1; j++) ys[j] = (j / GH - 0.5) * foamHeight;
+
+  // Active flag and back-face z for each grid vertex
+  const act  = new Uint8Array(W1 * H1);
+  const bzV  = new Float32Array(W1 * H1);
+  for (let j = 0; j < H1; j++) {
+    for (let i = 0; i < W1; i++) {
+      const idx = j * W1 + i;
+      if (inFoam(xs[i], ys[j])) {
+        act[idx] = 1;
+        bzV[idx] = foamThick(xs[i], ys[j]);
+      }
+    }
+  }
+
+  const verts = [];  // flat [x,y,z, ...] — 3 floats per vertex, 9 per triangle
+
+  // ── Front face (z = 0, normal −z) ──────────────────────────────────────────
+  // Winding for normal −z: BL,TL,BR and TL,TR,BR
+  for (let j = 0; j < GH; j++) {
+    for (let i = 0; i < GW; i++) {
+      if (!allActive(act, i, j, W1)) continue;
+      const [x0, x1, y0, y1] = [xs[i], xs[i+1], ys[j], ys[j+1]];
+      pushTri(verts, x0,y0,0,  x0,y1,0,  x1,y0,0);
+      pushTri(verts, x0,y1,0,  x1,y1,0,  x1,y0,0);
+    }
+  }
+
+  // ── Back face (z = foamThick(x,y), normal +z, organic) ─────────────────────
+  // Winding for normal +z: BL,BR,TL and BR,TR,TL
+  for (let j = 0; j < GH; j++) {
+    for (let i = 0; i < GW; i++) {
+      if (!allActive(act, i, j, W1)) continue;
+      const [x0, x1, y0, y1] = [xs[i], xs[i+1], ys[j], ys[j+1]];
+      const bz00 = bzV[j*W1+i], bz10 = bzV[j*W1+i+1];
+      const bz01 = bzV[(j+1)*W1+i], bz11 = bzV[(j+1)*W1+i+1];
+      pushTri(verts, x0,y0,bz00, x1,y0,bz10, x0,y1,bz01);
+      pushTri(verts, x1,y0,bz10, x1,y1,bz11, x0,y1,bz01);
+    }
+  }
+
+  // ── Perimeter wall (outer boundary, outward-facing normals) ─────────────────
+  const outerPts = sampleRoundedRect(foamWidth, foamHeight, foamCornerRadius, 400);
+  addWall(verts, outerPts, foamThick, false /* outward */);
+
+  // ── Lens hole walls (inward-facing) ─────────────────────────────────────────
+  const lensL = sampleCircle(-lensIPD / 2, lensOffsetY, lensR, 80);
+  const lensR_ = sampleCircle( lensIPD / 2, lensOffsetY, lensR, 80);
+  addWall(verts, lensL,  foamThick, true /* inward */);
+  addWall(verts, lensR_, foamThick, true);
+
+  // ── Nose cutout wall (inward-facing) ────────────────────────────────────────
+  const nosePts = sampleNoseCutout(noseCutWidth, noseCutHeight, noseCutOffsetY, 80);
+  if (nosePts.length >= 2) addWall(verts, nosePts, foamThick, true);
+
+  // ── Assemble BufferGeometry ─────────────────────────────────────────────────
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.computeVertexNormals();
+  geo.center();
+  return geo;
 }
 
 function exportSTL(geometry) {
@@ -46,139 +129,198 @@ function exportSTL(geometry) {
   return writeBinarySTL(geometry);
 }
 
-// ─── Shape helpers ────────────────────────────────────────────────────────────
+// ─── Grid helpers ─────────────────────────────────────────────────────────────
 
-function roundedRect(w, h, r) {
-  const hw = w / 2, hh = h / 2;
-  const s = new THREE.Shape();
-  s.moveTo(-hw + r, -hh);
-  s.lineTo( hw - r, -hh);  s.quadraticCurveTo( hw, -hh,  hw, -hh + r);
-  s.lineTo( hw,  hh - r);  s.quadraticCurveTo( hw,  hh,  hw - r,  hh);
-  s.lineTo(-hw + r,  hh);  s.quadraticCurveTo(-hw,  hh, -hw,  hh - r);
-  s.lineTo(-hw, -hh + r);  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
-  return s;
+function allActive(act, i, j, W1) {
+  return act[j*W1+i] && act[j*W1+i+1] && act[(j+1)*W1+i] && act[(j+1)*W1+i+1];
 }
 
-function circleHole(cx, cy, r, seg = 48) {
-  const p = new THREE.Path();
-  for (let i = 0; i <= seg; i++) {
-    const a = (i / seg) * Math.PI * 2;
-    i === 0 ? p.moveTo(cx + Math.cos(a)*r, cy + Math.sin(a)*r)
-            : p.lineTo(cx + Math.cos(a)*r, cy + Math.sin(a)*r);
-  }
-  p.closePath();
-  return p;
+function pushTri(v, x0,y0,z0, x1,y1,z1, x2,y2,z2) {
+  v.push(x0,y0,z0, x1,y1,z1, x2,y2,z2);
 }
 
-function archHole(cx, cy, w, h) {
-  const hw = w / 2, r = hw;
-  const p = new THREE.Path();
-  p.moveTo(cx - hw, cy);
-  p.lineTo(cx - hw, cy + h - r);
-  p.quadraticCurveTo(cx - hw, cy + h, cx, cy + h);
-  p.quadraticCurveTo(cx + hw, cy + h, cx + hw, cy + h - r);
-  p.lineTo(cx + hw, cy);
-  p.closePath();
-  return p;
-}
+// ─── Face depth IDW ───────────────────────────────────────────────────────────
 
-// ─── Face surface deformation ─────────────────────────────────────────────────
-
-/**
- * ExtrudeGeometry places z=0 on the front face (headset contact side)
- * and z=baseThickness on the back face (face contact side).
- * We push back-face vertices along z to match the real face surface.
- *
- * If a depthMap array is available (from the multi-view scan), we interpolate
- * depth from actual face landmarks. Otherwise we use a parametric fallback.
- */
-function deformBackFace(geometry, measurements, headset, baseThickness) {
-  const pos = geometry.attributes.position;
-  const { foamWidth, foamHeight } = headset;
-  const backZ = baseThickness;
-
-  // Build a fast lookup from the depthMap if provided
-  const depthMap = measurements.depthMap;
-
-  for (let i = 0; i < pos.count; i++) {
-    if (Math.abs(pos.getZ(i) - backZ) > 0.5) continue; // only touch back face
-
-    const x = pos.getX(i); // mm from foam centre
-    const y = pos.getY(i);
-
-    let delta;
-    if (depthMap && depthMap.length > 0) {
-      delta = interpolateDepth(x, y, depthMap, measurements, headset);
-    } else {
-      delta = parametricDepth(x, y, measurements, headset);
-    }
-
-    pos.setZ(i, backZ + delta);
-  }
-  pos.needsUpdate = true;
-}
-
-/**
- * Inverse-distance weighted interpolation of face depth from landmark points.
- * depthMap points: {x mm, y mm, z mm} where z>0 = sticking toward camera.
- * We want vertices that stick toward camera to push the foam back face inward
- * (the foam is thinner there) — so delta = z of face at that point.
- */
-function interpolateDepth(x, y, depthMap, measurements, headset) {
-  // Find the K nearest landmarks and IDW-interpolate their z
-  const K = 6;
-  let pairs = [];
+function idwDepth(x, y, depthMap, K) {
+  // Sort landmarks by proximity to (x,y) and IDW-interpolate their z
+  const pairs = [];
   for (const p of depthMap) {
-    const dx = x - p.x, dy = y - p.y;
-    const d2 = dx*dx + dy*dy;
-    pairs.push({ z: p.z, d2 });
+    pairs.push({ z: p.z, d2: (x - p.x) ** 2 + (y - p.y) ** 2 });
   }
   pairs.sort((a, b) => a.d2 - b.d2);
-  pairs = pairs.slice(0, K);
 
   let wSum = 0, zSum = 0;
-  for (const p of pairs) {
-    const w = 1 / (p.d2 + 0.01);
+  for (let k = 0; k < Math.min(K, pairs.length); k++) {
+    const w = 1 / (pairs[k].d2 + 0.25);   // 0.25 mm² prevents divide-by-zero
     wSum += w;
-    zSum += w * p.z;
+    zSum += w * pairs[k].z;
   }
-  const faceZ = zSum / wSum; // mm: positive = face surface closer to camera here
-
-  // Normalise: the face surface ranges from ~0 (flat) to ~noseBridgeDepth (nose)
-  // Push back face outward by faceZ so the foam cups the face correctly
-  // Clamp to headset thickness range
-  return clamp(faceZ * 0.4, 0, headset.maxThickness - headset.minThickness);
+  return wSum > 0 ? zSum / wSum : 0;
 }
 
-/** Parametric fallback when no depthMap is available */
-function parametricDepth(x, y, measurements, headset) {
-  const { foamWidth, foamHeight, lensOffsetY } = headset;
-  const nx = x / (foamWidth / 2);
-  const ny = y / (foamHeight / 2);
+// ─── Boundary tests ───────────────────────────────────────────────────────────
 
-  const { noseBridgeDepth, browRidgeDepth, faceWidth } = measurements;
+function inRoundedRect(x, y, w, h, r) {
+  const hw = w / 2, hh = h / 2;
+  if (x < -hw || x > hw || y < -hh || y > hh) return false;
+  const ixr = hw - r, iyr = hh - r;
+  if (Math.abs(x) > ixr && Math.abs(y) > iyr) {
+    return (Math.abs(x) - ixr) ** 2 + (Math.abs(y) - iyr) ** 2 <= r * r;
+  }
+  return true;
+}
 
-  const noseFactor  = Math.exp(-(nx*nx * 8 + (ny - 0.1)*(ny - 0.1) * 6));
-  const browFactor  = Math.exp(-(nx*nx * 2 + (ny - 0.55)*(ny - 0.55) * 20));
-  const domeFactor  = 1 - Math.sqrt(clamp(nx*nx * 0.7 + ny*ny * 0.5, 0, 1));
-  const cheekFactor = Math.exp(-((Math.abs(nx) - 0.7)**2 * 8 + (ny + 0.3)**2 * 6))
-                    * clamp(faceWidth / 140 - 0.6, 0, 1);
+function inCircle(x, y, cx, cy, r) {
+  return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+}
 
-  return -noseBridgeDepth * noseFactor
-       + browRidgeDepth   * browFactor
-       + 2.5              * cheekFactor
-       + 3.0              * domeFactor;
+function inNoseCutout(x, y, w, h, offsetY) {
+  // Arch opening upward from offsetY to offsetY + h, width w.
+  // The arch top is a semicircle of radius hw. When h <= hw the arch occupies
+  // an elliptical region so we test with a scaled ellipse instead.
+  const hw = w / 2;
+  if (x < -hw || x > hw) return false;
+  const topY = offsetY + h;
+  if (h <= hw) {
+    // Pure ellipse: semi-axes hw (x) and h (y), centred at (0, offsetY)
+    if (y < offsetY || y > topY) return false;
+    return (x / hw) ** 2 + ((y - offsetY) / h) ** 2 <= 1;
+  }
+  const archCy = offsetY + h - hw;  // centre of top semicircle
+  // Rectangular lower part
+  if (y >= offsetY && y <= archCy) return true;
+  // Semicircle upper part
+  if (y > archCy && y <= topY) return x * x + (y - archCy) ** 2 <= hw * hw;
+  return false;
+}
+
+// ─── Wall / perimeter generation ──────────────────────────────────────────────
+
+/**
+ * Add perimeter or hole wall triangles.
+ * pts: array of {x, y} points tracing the boundary CCW from +z.
+ * foamThick: function(x,y) → foam thickness at that point.
+ * inward: if true, flip winding so normal faces inward (for holes).
+ */
+function addWall(verts, pts, foamThick, inward) {
+  const N = pts.length;
+  for (let n = 0; n < N; n++) {
+    const p1 = pts[n], p2 = pts[(n + 1) % N];
+    const bz1 = foamThick(p1.x, p1.y);
+    const bz2 = foamThick(p2.x, p2.y);
+
+    if (inward) {
+      // Inward-facing (hole interior wall)
+      // Winding: p1_front, p1_back, p2_front and p2_front, p1_back, p2_back
+      pushTri(verts, p1.x,p1.y,0, p1.x,p1.y,bz1, p2.x,p2.y,0);
+      pushTri(verts, p2.x,p2.y,0, p1.x,p1.y,bz1, p2.x,p2.y,bz2);
+    } else {
+      // Outward-facing (perimeter outer wall)
+      // Winding: p1_front, p2_front, p1_back and p2_front, p2_back, p1_back
+      pushTri(verts, p1.x,p1.y,0, p2.x,p2.y,0, p1.x,p1.y,bz1);
+      pushTri(verts, p2.x,p2.y,0, p2.x,p2.y,bz2, p1.x,p1.y,bz1);
+    }
+  }
+}
+
+// ─── Boundary samplers ────────────────────────────────────────────────────────
+
+function sampleRoundedRect(w, h, r, N) {
+  const hw = w / 2, hh = h / 2;
+  const pts = [];
+  for (let n = 0; n < N; n++) {
+    const angle = (n / N) * Math.PI * 2;  // CCW from +z
+    pts.push(roundedRectPoint(angle, hw, hh, r));
+  }
+  return pts;
+}
+
+function roundedRectPoint(angle, hw, hh, r) {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const absCos = Math.abs(cos), absSin = Math.abs(sin);
+
+  if (absSin < 1e-9) return { x: Math.sign(cos) * hw, y: 0 };
+  if (absCos < 1e-9) return { x: 0, y: Math.sign(sin) * hh };
+
+  // Try horizontal (top/bottom) edge
+  const tH = hh / absSin;
+  const xH = cos * tH;
+  if (Math.abs(xH) <= hw - r) return { x: xH, y: Math.sign(sin) * hh };
+
+  // Try vertical (left/right) edge
+  const tW = hw / absCos;
+  const yW = sin * tW;
+  if (Math.abs(yW) <= hh - r) return { x: Math.sign(cos) * hw, y: yW };
+
+  // Corner arc
+  const cx = Math.sign(cos) * (hw - r);
+  const cy = Math.sign(sin) * (hh - r);
+  const dot = cx * cos + cy * sin;
+  const disc = dot * dot - (cx * cx + cy * cy - r * r);
+  const t = dot + Math.sqrt(Math.max(0, disc));
+  return { x: cos * t, y: sin * t };
+}
+
+function sampleCircle(cx, cy, r, N) {
+  const pts = [];
+  for (let n = 0; n < N; n++) {
+    const a = (n / N) * Math.PI * 2;
+    pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+  }
+  return pts;
+}
+
+function sampleNoseCutout(w, h, offsetY, N) {
+  // Traces the closed nose-cutout boundary CCW from +z.
+  const hw = w / 2;
+  const pts = [];
+
+  if (h <= hw) {
+    // Ellipse: semi-axes hw (x), h (y), centred at (0, offsetY)
+    for (let n = 0; n < N; n++) {
+      const a = (n / N) * Math.PI * 2;
+      pts.push({ x: Math.cos(a) * hw, y: offsetY + Math.sin(a) * h });
+    }
+    return pts;
+  }
+
+  // Arch (rectangle + semicircle top), traced CCW:
+  const archCy = offsetY + h - hw;  // centre of top semicircle
+  const Narc   = Math.max(16, Math.round(N / 2));
+  const Nside  = Math.max(4, Math.round(N * (h - hw) / (h + hw)));
+
+  // Bottom edge: left to right
+  pts.push({ x: -hw, y: offsetY });
+  pts.push({ x:  hw, y: offsetY });
+
+  // Right side: up
+  for (let n = 1; n <= Nside; n++) {
+    pts.push({ x: hw, y: lerp(offsetY, archCy, n / Nside) });
+  }
+
+  // Top semicircle: from angle 0 (right) to π (left)
+  for (let n = 1; n <= Narc; n++) {
+    const a = (n / Narc) * Math.PI;
+    pts.push({ x: Math.cos(a) * hw, y: archCy + Math.sin(a) * hw });
+  }
+
+  // Left side: down
+  for (let n = 1; n <= Nside; n++) {
+    pts.push({ x: -hw, y: lerp(archCy, offsetY, n / Nside) });
+  }
+
+  return pts;
 }
 
 // ─── Inline binary STL writer ─────────────────────────────────────────────────
 
 function writeBinarySTL(geometry) {
-  const geo   = geometry.index ? geometry.toNonIndexed() : geometry;
-  const pos   = geo.attributes.position;
-  const tris  = pos.count / 3;
-  const buf   = new ArrayBuffer(84 + tris * 50);
-  const view  = new DataView(buf);
-  const hdr   = 'Custom Foam Maker — foam3d.js';
+  const geo  = geometry.index ? geometry.toNonIndexed() : geometry;
+  const pos  = geo.attributes.position;
+  const tris = pos.count / 3;
+  const buf  = new ArrayBuffer(84 + tris * 50);
+  const view = new DataView(buf);
+  const hdr  = 'Custom Foam Maker — foam3d.js';
   for (let i = 0; i < 80; i++) view.setUint8(i, i < hdr.length ? hdr.charCodeAt(i) : 0);
   view.setUint32(80, tris, true);
 
@@ -187,9 +329,9 @@ function writeBinarySTL(geometry) {
   const N = new THREE.Vector3(), CB = new THREE.Vector3(), AB = new THREE.Vector3();
 
   for (let i = 0; i < tris; i++) {
-    A.fromBufferAttribute(pos, i*3);
-    B.fromBufferAttribute(pos, i*3+1);
-    C.fromBufferAttribute(pos, i*3+2);
+    A.fromBufferAttribute(pos, i * 3);
+    B.fromBufferAttribute(pos, i * 3 + 1);
+    C.fromBufferAttribute(pos, i * 3 + 2);
     CB.subVectors(C, B); AB.subVectors(A, B);
     N.crossVectors(CB, AB).normalize();
 

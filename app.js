@@ -439,30 +439,45 @@ function extractMeasurements({ left, center, right, ipdNear, ipdFar }) {
     noseBridgeDepth: round2(noseBridgeDepthMM),
     browRidgeDepth:  round2(browRidgeMM),
     faceDepthRatio,
-    // Pass the full depth map to foam3d for per-landmark surface generation
-    depthMap:        buildDepthMap(center, faceWidthMM, mmPerPx),
+    depthMap: buildDepthMap(center, faceWidthMM, mmPerPx, noseBridgeDepthMM),
   };
 }
 
 /**
- * Build a 2D array of (nx, ny, depthMM) from the front-view MediaPipe landmarks.
- * nx/ny are in [-1, 1] normalized foam coordinates.
+ * Build a calibrated 3D point cloud from the front-view MediaPipe landmarks.
+ * Each point: {x, y, z} in mm, face-centred.
+ * z > 0 = protrudes toward the camera (toward the headset when worn).
+ * z = 0 at the cheeks (reference plane).
+ * Calibrated using noseBridgeDepthMM from side-view triangulation.
  */
-function buildDepthMap(centerCap, faceWidthMM, mmPerPx) {
+function buildDepthMap(centerCap, faceWidthMM, mmPerPx, noseBridgeDepthMM) {
   const lm = centerCap.landmarks;
   const w  = centerCap.videoW;
   const h  = centerCap.videoH;
 
-  // Centre of face in pixel coords
+  // Face centre in pixel coords
   const cx = ((lm[LM.LEFT_CHEEK]?.x ?? 0.7) + (lm[LM.RIGHT_CHEEK]?.x ?? 0.3)) / 2 * w;
   const cy = ((lm[LM.FOREHEAD]?.y   ?? 0.2)  + (lm[LM.CHIN]?.y       ?? 0.8))  / 2 * h;
+
+  // MediaPipe z convention: smaller z = closer to camera.
+  // Cheeks are the flattest part of the face — use them as z=0 reference.
+  const cheekZ = ((lm[LM.LEFT_CHEEK]?.z ?? 0) + (lm[LM.RIGHT_CHEEK]?.z ?? 0)) / 2;
+
+  // Raw relative depth of nose tip vs cheeks (in MediaPipe face-width units).
+  // cheekZ > noseZ  (nose is closer to camera, has smaller z in MediaPipe space).
+  const noseZRaw = lm[LM.NOSE_TIP]?.z ?? cheekZ;
+  const relNoseDepth = (cheekZ - noseZRaw) * faceWidthMM; // mm, uncalibrated
+
+  // Scale all z values so that the nose depth matches the side-view measurement.
+  const zScale = (relNoseDepth > 0.5) ? noseBridgeDepthMM / relNoseDepth : 1;
 
   const pts = [];
   for (const p of lm) {
     if (!p) continue;
-    const px = (p.x * w - cx) * mmPerPx;  // mm from face centre
-    const py = (p.y * h - cy) * mmPerPx;
-    const pz = -p.z * faceWidthMM;         // MediaPipe z is negative = toward camera
+    const px = (p.x * w - cx) * mmPerPx;     // mm from face centre, +x = right
+    const py = -(p.y * h - cy) * mmPerPx;    // mm from face centre, +y = up (flip camera y)
+    // z: positive = protrudes toward camera (toward headset)
+    const pz = (cheekZ - p.z) * faceWidthMM * zScale;
     pts.push({ x: px, y: py, z: pz });
   }
   return pts;
